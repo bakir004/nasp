@@ -1,0 +1,372 @@
+\documentclass[acmsmall,screen,nonacm]{acmart}
+% Overleaf: odaberite XeLaTeX i postavite ovaj fajl kao glavni dokument.
+\usepackage[bosnian]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{listings}
+\usepackage{xurl}
+
+\settopmatter{printacmref=false,printfolios=true}
+\setlength{\emergencystretch}{1.75em}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\addto\captionsbosnian{%
+  \renewcommand{\refname}{Literatura}%
+  \renewcommand{\tablename}{Tabela}%
+  \renewcommand{\figurename}{Slika}}
+\AtBeginDocument{%
+  \renewcommand{\abstractname}{Sažetak}%
+  \renewcommand{\keywordsname}{Ključne riječi}}
+\renewcommand{\lstlistingname}{Ispis}
+\urlstyle{same}
+\definecolor{tokenink}{HTML}{174D79}
+\definecolor{leakyink}{HTML}{11705E}
+\definecolor{rejectink}{HTML}{A13D31}
+\definecolor{gridink}{HTML}{D6DEE5}
+\definecolor{paperink}{HTML}{F5F7FA}
+\lstset{basicstyle=\ttfamily\small,columns=fullflexible,keepspaces=true,
+  showstringspaces=false,breaklines=true,frame=tb,rulecolor=\color{gridink},
+  backgroundcolor=\color{paperink},aboveskip=8pt,belowskip=8pt}
+\newcommand{\ms}{\,\mathrm{ms}}
+\newcommand{\resultbar}[4]{%
+  \put(#1,#2){\color{#4}\rule{\the\numexpr 10*#3\relax pt}{7pt}}%
+  \put({\the\numexpr #1+10*#3-5\relax},#2){\makebox(0,7){\color{white}\scriptsize #3}}}
+\newcommand{\binaryrow}[5]{%
+  \put(0,#1){\makebox(97,7)[r]{#2}}%
+  \ifnum#3>0 \resultbar{106}{#1}{#3}{tokenink}\fi
+  \ifnum#4>0 \resultbar{\the\numexpr 106+10*#3\relax}{#1}{#4}{leakyink}\fi
+  \ifnum#5>0 \resultbar{\the\numexpr 106+10*#3+10*#4\relax}{#1}{#5}{rejectink}\fi}
+\newcommand{\affETF}{\affiliation{%
+  \institution{Elektrotehnički fakultet, Univerzitet u Sarajevu}%
+  \city{Sarajevo}%
+  \country{Bosna i Hercegovina}}}
+
+\begin{document}
+\title[Lokalni HTTP rate limiter]{Lokalni HTTP rate limiter: implementacija i analiza algoritama Token Bucket i Leaky Bucket}
+\author{Aldin Velić}
+\affETF
+\author{Adnan Šemić}
+\affETF
+\author{Bakir Činjarević}
+\affETF
+\renewcommand{\shortauthors}{Velić, Šemić i Činjarević}
+
+\begin{abstract}
+U projektu smo napravili filter koji ograničava stopu HTTP zahtjeva po klijentu u aplikaciji Spring Boot. Uporedili smo Token Bucket, koji propušta zahtjev čim ima dovoljno kredita, i Leaky Bucket s redom, koji prihvaćenim zahtjevima dodjeljuje termine. Oba algoritma pamte jednu atomsku vremensku oznaku po klijentu. Iz njihovih pravila pokazujemo zašto na istom uređenom nizu dolazaka prihvataju iste zahtjeve i zašto ih propuštaju u različitim trenucima. U naletu od šest zahtjeva, pri kapacitetu četiri, oba prihvataju četiri. Token Bucket ih propušta odmah, a Leaky Bucket im dodjeljuje termine od 0 do 750 ms.
+\end{abstract}
+\keywords{ograničavanje stope HTTP zahtjeva, Token Bucket, Leaky Bucket, GCRA, konkurentnost, oblikovanje saobraćaja}
+\maketitle
+
+\section{Uvod}
+
+Kada klijent pošalje nekoliko HTTP zahtjeva odjednom, servis ih može pustiti sve do kontrolera, rasporediti ih u vremenu ili odbiti dio naleta. U ovom projektu tu odluku donosi filter za putanje \texttt{/api/*}. Filter vodi posebnu kvotu za svakog klijenta i vraća HTTP 429 kada nema mjesta za novi zahtjev.
+
+Ispitujemo prihvataju li Token Bucket i Leaky Bucket iste zahtjeve pri istom rasporedu dolazaka i koliko se razlikuju vremena puštanja. Prvo izvodimo uslove prijema, zatim opisujemo upis u zajedničko stanje pri radu više niti. Pravila provjeravamo u pet kontrolisanih scenarija, a rezultate upoređujemo s ponašanjem HTTP filtera.
+
+Kvota važi unutar jedne instance aplikacije. Parametar $C$ određuje koliko zahtjeva može stati u jedan nalet, a $W$ je nominalno vrijeme pune dopune ili pražnjenja. Ako klijent potroši sve jedinice odmah, može dobiti novu i prije nego što prođe cijeli interval $W$. Zato u nekim intervalima dužine $W$ može proći više od $C$ zahtjeva.
+
+\section{Pregled literature i srodnih rješenja}
+
+Buchholz, Meszaros i Telek~\cite{buchholz2025} proučavaju kako odrediti parametre modela Leaky Bucket pri slučajnim dolascima saobraćaja. U njihovom modelu ti parametri ograničavaju koliko saobraćaja može proći u nekom intervalu. Za naše poređenje važna su dva parametra tog ograničenja: veličina početnog naleta i stopa koja se može održavati. Dva klijenta mogu slati isti prosječan broj zahtjeva, a ipak različito trošiti kredit ako jedan šalje ravnomjerno, dok drugi šalje u naletima. Zato u testovima ispitujemo ta dva slučaja zasebno.
+
+Hasenoot, Rellermeyer i Uta~\cite{hasenoot2023} ispitivali su kako oblikovanje mrežnog saobraćaja mijenja vrijeme izvršavanja distribuiranih aplikacija. U eksperimentima s algoritmom Token Bucket i redovima prioriteta zabilježili su i duža kašnjenja kod dijela zahtjeva. Njihovi eksperimenti su na mrežnom nivou, ali postavljaju pitanje koje vrijedi i za naš HTTP filter. Ako dvije politike prime isti broj zahtjeva, koliko primljeni zahtjevi čekaju prije obrade?
+
+Tahir i saradnici~\cite{tahir2024} razlikuju mehanizam koji odmah odlučuje hoće li paket proći (\emph{policer}) i mehanizam koji paket može zadržati do pogodnog termina (\emph{shaper}). U njihovom rješenju stanje zamišljenog reda služi za donošenje odluke bez fizičkog zadržavanja paketa. Naš Leaky Bucket po klijentu pamti samo kraj posljednje rezervacije, ali primljeni HTTP zahtjevi zaista čekaju kad im je termin u budućnosti. Buchholz i saradnici naziv Leaky Bucket koriste za model kontrole prijema. Naša varijanta dodaje čekanje do planiranog termina puštanja.
+
+Guo, Guo i Zhang~\cite{guo2025} pretvaraju tokene u vrijeme pri planiranju mrežnih paketa na FPGA-u. Tako smanjuju količinu stanja potrebnog za raspoređivanje više tokova. U našem slučaju računanje kredita iz vremena ima drugu praktičnu prednost. Po klijentu možemo čuvati jednu vrijednost, pa se cijela promjena stanja može obaviti jednim atomskim upisom.
+
+Castaneda i Rodriguez~\cite{castaneda2023} proučavaju provjeru linearizabilnosti pri asinhronom izvršavanju. Taj kriterij pita može li se konkurentno izvršavanje objasniti dozvoljenim serijskim redoslijedom, uz očuvanje redoslijeda operacija koje se nisu preklapale. U projektu provjeravamo uži uslov. Ako dvije niti pokušaju potrošiti posljednju jedinicu u isto vrijeme, uspješan atomski upis jedne niti mora spriječiti drugu da potroši istu jedinicu.
+
+Chen i saradnici~\cite{chen2024} u radu CMDRL proučavaju kako uskladiti lokalne limite više mrežnih čvorova. Koriste Markovljev model kako bi lokalne stope prilagodili zajedničkom ograničenju. Isto pitanje pojavilo bi se kad bismo pokrenuli dvije instance naše aplikacije. Svaka ima vlastitu mapu, pa obje mogu istom klijentu odobriti puni početni nalet.
+
+U sistemu Rajomon, koji opisuju Xing i saradnici~\cite{xing2025}, cijena poziva zavisi od opterećenja API-ja i može se prenositi kroz lanac mikroservisa. Kod nas svaki zahtjev košta jednu jedinicu. To odgovara demoservisu s jednom operacijom i olakšava provjeru rezultata. Ako bi isti filter štitio i brzo čitanje i dugotrajan izvoz podataka, dodjeljivanje različitih cijena tim operacijama bilo bi smisleno proširenje.
+
+\begin{table}[!htbp]
+\caption{Veza literature s konkretnim odlukama u projektu}
+\label{tab:radovi}
+\begin{tabularx}{\linewidth}{@{}lYY@{}}
+\toprule
+Izvor & Doprinos & Primjena ili razlika u projektu \\
+\midrule
+Buchholz i dr. (2025)~\cite{buchholz2025} & Granice ulaznog saobraćaja u modelu Leaky Bucket & Kapacitet naleta i održiva stopa se analiziraju odvojeno. \\
+Hasenoot i dr. (2023)~\cite{hasenoot2023} & Oblikovanje i performanse distribuiranih aplikacija & Pored broja prijema posmatra se planirano čekanje. \\
+Tahir i dr. (2024)~\cite{tahir2024} & Provjera stope pomoću zamišljenog reda & Poređenje s redom koji zadržava HTTP zahtjeve. \\
+Guo i dr. (2025)~\cite{guo2025} & Pretvaranje tokena u vrijeme u FPGA-u & Vremenska reprezentacija u projektu olakšava atomski upis. \\
+Castaneda i Rodriguez~\cite{castaneda2023} & Provjera linearizabilnosti & Argument o konkurentnom upisu jedne rezervacije. \\
+Chen i dr. (2024)~\cite{chen2024} & Usklađivanje lokalnih limita & Pokazuje problem globalne kvote kroz instance. \\
+Xing i dr. (2025)~\cite{xing2025} & Promjenjiva cijena poziva po API-ju & Poređenje s fiksnom cijenom po zahtjevu. \\
+Sanchez-Macian i dr. (2024)~\cite{sanchez2024} & Približno brojanje pomoću Count-Min Sketch strukture & Moguće proširenje za praćenje velikog broja klijenata. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Teoretska obrada}
+
+Neka je $C$ pozitivan cjelobrojni kapacitet, a $W$ pozitivan broj sekundi iz konfiguracije. Svaki pokušaj prijema pripada jednom klijentu i košta jednu jedinicu ako se prihvati. Koristimo monotono vrijeme $t$, u nanosekundama. Interval je
+\begin{equation}
+T=\left\lceil\frac{W\cdot 10^9}{C}\right\rceil,\qquad
+\rho=\frac{10^9}{T}\ \text{zahtjeva po sekundi}.
+\label{eq:interval}
+\end{equation}
+Interval zaokružujemo naviše jer kod računa s cijelim nanosekundama. Razlika je manja od jedne nanosekunde po intervalu, a puna dopuna ili pražnjenje traje $CT$. Uz podrazumijevane vrijednosti $C=100$ i $W=60$ dobije se $T=600\ms$, odnosno oko 1,67 zahtjeva u sekundi. U primjerima s $C=4$ i $W=1$ interval je tačno $250\ms$.
+
+Za svakog klijenta pamtimo \texttt{emptyAt}, u nastavku $e$. Kad stigne zahtjev, računamo $b=\max(e,t-CT)$ i $a=t-b$. Razlika $a$ je kredit izražen u vremenu. Svakih $T$ nanosekundi kredita vrijedi jedan zahtjev. Ako je $a\geq T$, upisujemo $e\gets b+T$ i odmah propuštamo zahtjev. Ako nema dovoljno kredita, do naredne jedinice nedostaje $T-a$, pod uslovom da je u međuvremenu ne potroši drugi poziv. Za novog klijenta koristimo $e=t-CT$. Tako mu je na početku dostupan puni kredit.
+
+Ograničenje kredita na $CT$ znači da čak i klijent koji dugo miruje može skupiti najviše $C$ tokena. Ako interval dužine $\Delta$ počne s punim kreditom, tokom njega može dospjeti još najviše $\lfloor\Delta/T\rfloor$ novih tokena. Zato je granica $C+\lfloor\Delta/T\rfloor$ prijema u serijskom modelu~\cite{buchholz2025}. Na primjer, pri $C=4$ i $T=250\ms$ četiri zahtjeva mogu proći odmah, a peti već poslije $250\ms$. Svih pet je u prvoj sekundi.
+
+\texttt{drainedAt}, u nastavku $d$, pamti kraj posljednjeg zauzetog intervala. Ako je taj termin već prošao, zahtjev može nastaviti odmah. Inače čeka do prvog slobodnog termina $s=\max(t,d)$. Kad čekanje $u=s-t$ prelazi $(C-1)T$, red je popunjen i zahtjev se odbija. U suprotnom upisujemo $d\gets s+T$ i rezervišemo još jedan interval. Ako je $s$ u budućnosti, tajmer će tada pokrenuti nastavak obrade. Planirani termini puštanja za istog klijenta razmaknuti su najmanje $T$. HTTP odgovori mogu završiti u drugačijem razmaku, zavisno od rada koji slijedi.
+
+Ako nema ranijih rezervacija, prvi zahtjev prolazi odmah, a njegovo mjesto ostaje rezervisano još jedan interval. Uz $C=4$ termini naleta su $0$, $T$, $2T$ i $3T$, a peta rezervacija zahtijevala bi čekanje $4T$ i odbija se. Najveće planirano čekanje primljenog zahtjeva je $(C-1)T$, dok se stvarno vrijeme do HTTP odgovora može razlikovati. Odbijenom zahtjevu prvo mjesto je teorijski dostupno poslije $u-(C-1)T$. Poslije rezervacije slobodnih je $C-\lceil(d-t)/T\rceil$ mjesta, uključujući zaokruživanje djelimično zauzetog intervala.
+
+U serijskom modelu s istim vremenima dolaska i početnim uslovima, definišimo $v=e+CT$. Token Bucket prihvata ako $t-\max(e,t-CT)\geq T$. Zamjenom $e=v-CT$ slijedi
+\begin{equation}
+ \max(v,t)-t\leq(C-1)T,\qquad v_{\mathrm{novo}}=\max(v,t)+T.
+\label{eq:equiv}
+\end{equation}
+Uslov ima oblik algoritma GCRA (\emph{Generic Cell Rate Algorithm}). Zahtjev može stići prije virtuelnog termina za najviše $(C-1)T$. Nakon prvog prijema vrijedi $v=d$. Pri svakom narednom dolasku oba algoritma provjeravaju isti uslov. Ako je zahtjev primljen, obje oznake prelaze na $\max(v,t)+T$. Pri odbijanju obje ostaju iste. Zato na istom uređenom nizu dolazaka dobijamo isti raspored prijema i odbijanja. Za primljeni zahtjev podudara se i preostala kvota:
+\[
+\left\lfloor\frac{CT-(v_{\mathrm{novo}}-t)}{T}\right\rfloor
+= C-\left\lceil\frac{v_{\mathrm{novo}}-t}{T}\right\rceil.
+\]
+
+Ekvivalencija se odnosi na odluku o prijemu. Token Bucket poslije uspjeha završava odluku odmah. Leaky Bucket koristi $s$ kao planirani izlaz i time mijenja vremensku raspodjelu rada. Odvojena pokretanja servera mogu registrovati različit raspored prihvatanja pod konkurentnošću, kao i različito uzorkovanje vremena. U praktičnom poređenju zato treba prvo fiksirati trag i metod mjerenja.
+
+\section{Implementacija}
+
+Aplikaciju smo napisali u Javi 17 i koristili Spring Boot 3.3.5. Spring MVC i ugrađeni Tomcat obrađuju HTTP zahtjeve~\cite{springboot33}, a Jackson piše JSON odgovore. Testovi koriste JUnit Jupiter, AssertJ i MockMvc. Maven služi za izgradnju i pokretanje testova. Za mjerenja smo koristili JDK 21.0.9 uz Java 17 kao cilj izgradnje. Implementacija oba algoritma, filter i testovi dostupni su u \href{https://github.com/bakir004/nasp}{repozitoriju projekta NASP}.
+
+\begin{figure}[!htbp]
+\centering
+\setlength{\fboxsep}{7pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}ccccccc@{}}
+\fcolorbox{gridink}{paperink}{\strut HTTP klijent} & $\rightarrow$ &
+\fcolorbox{gridink}{paperink}{\strut Tomcat / CORS} & $\rightarrow$ &
+\fcolorbox{gridink}{paperink}{\strut\texttt{RateLimitFilter}} & $\rightarrow$ &
+\fcolorbox{gridink}{paperink}{\strut Kontroler}
+\end{tabular}}
+\par\smallskip
+\(\text{\texttt{ClientKeyResolver}}\ \longrightarrow\
+  \text{\texttt{RateLimiter.tryAcquire}}\ \longrightarrow\
+  \text{\texttt{Decision}}\)
+\caption{Put prihvaćenog zahtjeva. Filter određuje ključ i donosi odluku prije kontrolera. Odbijeni zahtjev završava u filteru.}
+\label{fig:put}
+\end{figure}
+
+\texttt{RateLimitConfig} pri pokretanju izabere algoritam i poveže ga s filterom za \texttt{/api/*}. Token Bucket je podrazumijevani izbor. Postavke \nolinkurl{rate-limit.capacity-tokens} i \nolinkurl{rate-limit.window-seconds} određuju $C$ i $W$, a \nolinkurl{rate-limit.algorithm} bira između \texttt{token-bucket} i \texttt{leaky-bucket}. Filter u oba slučaja poziva isti interfejs i dobija objekat \texttt{Decision}. Iz njega čita je li zahtjev primljen, koliko je kvote ostalo i kada zahtjev može nastaviti. Ako zahtjev dođe do demo kontrolera na \texttt{GET /api/hello}, odgovor je \texttt{200 OK} s tijelom \texttt{ok}.
+
+\texttt{ClientKeyResolver} prvo provjerava identitet prijavljenog korisnika, zatim \texttt{X-API-Key}. Ako tih vrijednosti nema, pokušava uzeti posljednju adresu iz \texttt{X-Forwarded-For}, ali samo ako je ta opcija uključena. U ostalim slučajevima koristi IP adresu veze. Ime korisnika i API ključ se hashiraju algoritmom SHA-256, uz prefiks koji označava vrstu ključa. Provjeru identiteta obavlja okruženje aplikacije. Filter koristi dobijenu vrijednost za odabir kvote, a povjerenje u proslijeđenu IP adresu podrazumijevano je isključeno.
+
+U \texttt{RateLimit-Policy} filter stavlja podešeni kapacitet i interval, a u \texttt{RateLimit} upisuje koliko je jedinica ostalo u trenutku odluke. Kad klijent iscrpi kvotu, filter vraća status 429 (\emph{Too Many Requests})~\cite{ianahttp}. Zaglavlje \texttt{Retry-After} sadrži preporučeno čekanje u sekundama, koje filter zaokružuje naviše~\cite{rfc9110}. Tijelo odgovora koristi JSON format za opis HTTP grešaka iz RFC-a 9457~\cite{rfc9457}. Ispod je primjer odgovora za kapacitet četiri i interval od jedne sekunde.
+
+\begin{lstlisting}[caption={Zaglavlja pri odbijanju za $C=4$ i $W=1$ s.}]
+HTTP/1.1 429
+RateLimit-Policy: "default";q=4;w=1
+RateLimit: "default";r=0;t=1
+Retry-After: 1
+Cache-Control: no-store
+Content-Type: application/problem+json
+\end{lstlisting}
+
+Ako je primljeni zahtjev spreman, filter ga odmah predaje dalje. Ako mora čekati, filter pozove \texttt{startAsync()} i vrati radnu nit Tomcatu. Tajmer po isteku označi zahtjev spremnim i pokrene \texttt{dispatch()}, nakon čega obrada nastavlja bez ponovnog trošenja kvote. Kad servlet ne podržava asinhronu obradu, \texttt{join()} zadrži radnu nit do termina. Projekt ima i profil \texttt{observability} s lokalnom stranicom za simulaciju više klijenata. Profil koristi $C=20$, $W=10$ i poseban CORS filter. CORS provjera za dozvoljeno porijeklo prolazi prije naplate kvote.
+
+Oba algoritma čuvaju stanje klijenata u konkurentnoj hash mapi \texttt{ConcurrentHashMap}~\cite{java21map}. Ključevi su tipa \texttt{String}, a vremenske oznake tipa \texttt{AtomicLong}. Vrijeme dolazi iz \texttt{System.nanoTime()}, odnosno iz ručno postavljenog sata u testu. Pseudokod preslikava implementaciju. Funkcija \texttt{ceilSec} pretvara pozitivne nanosekunde u cijele sekunde zaokruživanjem naviše. Poziv \texttt{bucket} pronalazi ili kreira zapis za zadani ključ. Operacija \texttt{CAS} poziva \texttt{compareAndSet}, koja upisuje novu vrijednost samo ako je zatečena vrijednost jednaka očekivanoj~\cite{java21atomic}.
+
+\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}[caption={Pseudokod algoritma Token Bucket.},label={lst:token}]
+tokenBucket(key):
+  now = clock()
+  state = bucket(key, now - C*T)
+  repeat:
+    old = state.get()
+    base = max(old, now - C*T)
+    available = now - base
+    if available < T:
+      return reject(ceilSec(T - available))
+    next = base + T
+    if CAS(state, old, next):
+      return allowNow(floor((now - next)/T))
+\end{lstlisting}
+\end{minipage}\par
+
+\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}[caption={Pseudokod algoritma Leaky Bucket.},label={lst:leaky}]
+leakyBucket(key):
+  now = clock()
+  state = bucket(key, MIN_LONG)
+  maxWait = (C - 1)*T
+  repeat:
+    old = state.get()
+    release = max(now, old)
+    wait = release - now
+    if wait > maxWait:
+      return reject(ceilSec(wait - maxWait))
+    next = release + T
+    if CAS(state, old, next):
+      remaining = C - ceil((next - now)/T)
+      if wait == 0:
+        return allowNow(remaining)
+      ready = future()
+      schedule(complete(ready), wait)
+      return allowLater(remaining, ready)
+\end{lstlisting}
+\end{minipage}\par
+
+Zamislimo da je ostala jedna jedinica i da dvije niti pročitaju istu vremensku oznaku. Obje mogu izračunati da zahtjev smije proći, ali samo jedna može upisati novi termin dok je stara vrijednost još u stanju. Druga nit tada mora ponovo pročitati oznaku i izračunati ima li mjesta. Na taj način dvije niti ne mogu potrošiti istu jedinicu ni rezervisati isti termin. Vrijeme se čita jednom, na početku poziva. Ako u međuvremenu postane dostupna nova jedinica, sljedeći poziv vidi novije vrijeme.
+
+U jezgri petlje za postojeći ključ neuspjeli CAS znači da je stanje promijenila druga nit, što objašnjava napredak cjeline. Jedna nit ipak može ponovo izgubiti nadmetanje. Dohvatanje ili kreiranje stanja u mapi i ubacivanje tajmera imaju vlastitu sinhronizaciju, pa se svojstvo te petlje ne prenosi na puni HTTP put. Vrijeme u računu je relativno. U ovoj implementaciji poređenje apsolutnih vrijednosti \texttt{long} pretpostavlja da se vremenske oznake tokom rada ne prelome preko granice reprezentacije. Za veoma dug rad ili ekstremne kombinacije vremena i konfiguracije trebalo bi provjeriti aritmetiku pri prelijevanju.
+
+Neka je $K$ broj ključeva u mapi, $M$ broj zakazanih tajmera, $L$ dužina ulaza za identifikaciju i $R$ broj prolaza kroz petlju odluke. Pristup hash mapi uobičajeno ima očekivanu složenost $O(1)$, a obrada ključa zavisi od $L$. Jedan prolaz kroz petlju ima konstantan trošak. Pod nadmetanjem može biti više prolaza, pa je trošak petlje $O(R)$. Raspoređivač u algoritmu Leaky Bucket čuva odgođene poslove u binarnoj gomili. Ubacivanje i vađenje prvog termina u pravilu koštaju $O(\log M)$. Dok zahtjev čeka, radna nit može obraditi drugi poziv, ali zahtjev i njegov kontekst ostaju u memoriji.
+
+\begin{table}[!htbp]
+\caption{Trošak komponenata. $K$ je broj ključeva, $M$ broj tajmera, $L$ dužina ulaza identiteta, a $R$ broj CAS pokušaja.}
+\label{tab:slozenost}
+\begin{tabularx}{\linewidth}{@{}lYY@{}}
+\toprule
+Komponenta & Token Bucket & Leaky Bucket s redom \\
+\midrule
+Odabir ključa i mapa & $O(L)$ za obradu ulaza, očekivano $O(1)$ za pristup mapi & Isti mehanizam \\
+Odluka za jedan ključ & $O(R)$, bez ponavljanja pri odbijanju nakon čitanja & $O(R)$, dodatni tajmer samo pri čekanju \\
+Tajmeri & Nema zakazivanja dopune & Uobičajeno $O(\log M)$ za rad gomile, jedan raspoređivač \\
+Memorija aplikacije za limite & $O(K)$ & $O(K+M)$ \\
+Planirano čekanje & $0$ & Od $0$ do $(C-1)T$ \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Po klijentu jedna vrijednost zauzima 64 bita kao podatak. Stvarni zapis uključuje objekat \texttt{AtomicLong}, referencu, ključ i zapis hash mape. Rješenje s redom ne čuva zasebnu FIFO strukturu po klijentu. Aritmetika pamti posljednji termin, a izvršni red raspoređivača drži pojedinačne poslove koji trebaju probuditi zahtjeve. U serijskom modelu termini nude FIFO po redoslijedu rezervacije. U stvarnom okruženju raspoređivač može kasniti, a redoslijed završetka kontrolera zavisi od konkurentnog izvršavanja.
+
+\section{Ispitni scenariji i metodologija}
+
+Pomoćni program \texttt{ReportExperiment.java} zadaje dolaske za klijente A i B i poziva iste klase koje koristi HTTP filter. Prije svakog scenarija kreira novu instancu algoritma s $C=4$, $W=1$ i $T=250\ms$. Vrijeme se ručno postavlja prije poziva, a dolasci u istom trenutku idu po redoslijedu zapisa. Testni raspoređivač bilježi koliko bi zahtjev čekao. Stvarni tajmeri se u tom testu ne pokreću. Za svaki poziv bilježimo odluku, planirano čekanje, \texttt{Retry-After} i preostalu kvotu. U CSV-u su po 49 dolazaka za svaki algoritam, ukupno 98 redova.
+
+\begin{table}[!htbp]
+\caption{Sintetički tragovi dolazaka. Vrijeme se mjeri od početka pojedinog scenarija.}
+\label{tab:tragovi}
+\begin{tabularx}{\linewidth}{@{}lYr@{}}
+\toprule
+Scenarij & Raspored dolazaka & Broj \\
+\midrule
+Nalet & A šalje sve zahtjeve u $0\ms$. & 6 \\
+Ravnomjerno & A šalje po jedan u $0,250,\ldots,1750\ms$. & 8 \\
+Preopterećenje & A šalje po jedan u $0,100,\ldots,1900\ms$. & 20 \\
+Oporavak & A šalje pet u $0\ms$ i po jedan u $249$, $250$ i $1250\ms$. & 8 \\
+Izolacija & U $0\ms$ prvo stiže pet zahtjeva A, a zatim dva zahtjeva B. & 7 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+U prvom slučaju sat stoji na nuli da bi se vidjelo koliko zahtjeva stane u jedan nalet. Zatim šaljemo zahtjeve svakih $250\ms$, tačno na održivoj stopi, i svakih $100\ms$, brže nego što se kvota obnavlja. Kod oporavka upoređujemo pokušaje neposredno prije i tačno na granici od $250\ms$. Posljednji slučaj provjerava može li drugi klijent i dalje slati zahtjeve kad prvi iscrpi svoju kvotu. Rasporedi su u tabeli~\ref{tab:tragovi}.
+
+Za prikaz koristimo broj odluka po kategoriji i najveće planirano čekanje. U pozivima bez HTTP sloja oznaka \emph{odbijeno} znači negativan \texttt{Decision}. Isti rezultat filter mapira na status 429. Oznaka \emph{primljeno odmah} znači gotov \texttt{ready}. Oznaka \emph{primljeno s čekanjem} znači rezervisan termin koji u pravom serveru pokreće nastavak obrade. Planirani izlaz računa se kao dolazak plus zabilježeno čekanje.
+
+Pokrenuli smo i testove projekta za obnovu kvote, paralelne pozive i ponašanje HTTP filtera. Testovi algoritma Leaky Bucket koriste ručno postavljen sat i raspoređivač kako bi provjerili tačne termine puštanja. Testovi filtera kroz MockMvc provjeravaju status i zaglavlja odgovora, uključujući odgovor 429 kada klijent iscrpi kvotu.
+
+Iz korijena repozitorija, s instaliranim Maven-om i JDK-om, kontrolisani tragovi mogu se ponoviti naredbama ispod. Java pomoćni program i originalni \texttt{rezultati.csv} nalaze se uz izvještaj. Prva naredba kompajlira aplikaciju, druga pomoćni program, a treća ispisuje odluke. Za Windows je separator u \texttt{-cp} tačka-zarez. Na Linuxu i macOS-u separator je dvotačka.
+
+\begin{lstlisting}
+mvn -q -DskipTests compile
+javac --release 17 -cp target/classes -d target/report izvjestaj/ReportExperiment.java
+java -cp "target/classes;target/report" ba.etf.nasp.ratelimit.ReportExperiment
+mvn test
+\end{lstlisting}
+
+\section{Rezultati i analiza}
+
+Slika~\ref{fig:nalet} pokazuje izlaske za nalet od šest zahtjeva jednog klijenta. Četiri jedinice su dostupne na početku, pa oba algoritma prime četiri zahtjeva. Token Bucket sva četiri propušta odmah. Leaky Bucket prvi zahtjev propušta odmah, a naredne u terminima $250$, $500$ i $750\ms$. Dva preostala zahtjeva se odbijaju u trenutku odluke, uz \texttt{Retry-After: 1}. Prosječno planirano čekanje za četiri zahtjeva koja je Leaky Bucket primio iznosi $375\ms$. Time se vidi konkretna cijena ravnomjernijeg ulaza u kontroler.
+
+\begin{figure}[!htbp]
+\centering
+\resizebox{0.97\linewidth}{!}{%
+\setlength{\unitlength}{1pt}\small
+\begin{picture}(340,104)
+  \put(104,24){\color{gridink}\line(1,0){210}}
+  \multiput(104,24)(70,0){4}{\color{gridink}\line(0,1){64}}
+  \put(0,74){\makebox(92,0)[r]{Token Bucket}}
+  \put(0,49){\makebox(92,0)[r]{Leaky Bucket}}
+  \put(104,74){\color{tokenink}\circle*{13}}
+  \put(120,74){\makebox(0,0)[l]{4 odmah}}
+  \multiput(104,49)(70,0){4}{\color{leakyink}\circle*{7}}
+  \put(104,36){\makebox(0,0){1}}
+  \put(174,36){\makebox(0,0){1}}
+  \put(244,36){\makebox(0,0){1}}
+  \put(314,36){\makebox(0,0){1}}
+  \put(104,14){\makebox(0,0){0}}
+  \put(174,14){\makebox(0,0){250}}
+  \put(244,14){\makebox(0,0){500}}
+  \put(314,14){\makebox(0,0){750}}
+  \put(209,1){\makebox(0,0){Planirano vrijeme puštanja (ms)}}
+  \put(104,96){\makebox(210,0)[l]{\color{rejectink} Dva zahtjeva odbijena u oba slučaja}}
+\end{picture}}
+\caption{Planirano puštanje zahtjeva u naletu od šest dolazaka pri $t=0$. Broj kraj oznake je broj zahtjeva na tom terminu. Izvor su odluke iz kontrolisanog pokretanja.}
+\label{fig:nalet}
+\end{figure}
+
+Svih osam ravnomjerno raspoređenih dolazaka prošlo je odmah kod oba algoritma. U algoritmu Leaky Bucket naredni slobodni termin poklapa se sa sljedećim dolaskom. Token Bucket između zahtjeva stigne dobiti tačno jednu novu jedinicu. Efekat reda je stoga vidljiv tek kada se više poziva takmiči za izlazak unutar jednog intervala.
+
+Pri dolascima svakih $100\ms$ oba algoritma prime 11 od 20 zahtjeva, odnosno 55\% (slika~\ref{fig:kategorije}). Leaky Bucket jedan zahtjev propušta odmah, a deset raspoređuje u kasnije termine. Najduže planirano čekanje iznosi $750\ms$. Posljednji zahtjev stiže u $1900\ms$, a tri prethodno primljena zahtjeva još čekaju termine u $2000$, $2250$ i $2500\ms$. Zato na kraju traga imamo 11 primljenih i osam spremnih za obradu. Token Bucket svih 11 propušta pri dolasku. Prvih šest propušta do $500\ms$, iako je kapacitet četiri, jer se dio kredita dotad već obnovio.
+
+\begin{figure}[!htbp]
+\centering
+\resizebox{0.97\linewidth}{!}{%
+\setlength{\unitlength}{1pt}\scriptsize
+\begin{picture}(336,175)
+  \put(106,167){\color{tokenink}\rule{8pt}{7pt}}
+  \put(118,167){\makebox(0,7)[l]{Odmah}}
+  \put(164,167){\color{leakyink}\rule{8pt}{7pt}}
+  \put(176,167){\makebox(0,7)[l]{Čeka}}
+  \put(214,167){\color{rejectink}\rule{8pt}{7pt}}
+  \put(226,167){\makebox(0,7)[l]{Odbijeno}}
+  \multiput(106,16)(50,0){5}{\color{gridink}\line(0,1){141}}
+  \binaryrow{147}{Nalet / TB}{4}{0}{2}
+  \binaryrow{135}{Nalet / LB}{1}{3}{2}
+  \binaryrow{118}{Ravnomjerno / TB}{8}{0}{0}
+  \binaryrow{106}{Ravnomjerno / LB}{8}{0}{0}
+  \binaryrow{89}{Preopterećenje / TB}{11}{0}{9}
+  \binaryrow{77}{Preopterećenje / LB}{1}{10}{9}
+  \binaryrow{60}{Oporavak / TB}{6}{0}{2}
+  \binaryrow{48}{Oporavak / LB}{2}{4}{2}
+  \binaryrow{31}{Izolacija / TB}{6}{0}{1}
+  \binaryrow{19}{Izolacija / LB}{2}{4}{1}
+  \put(106,8){\makebox(0,0){0}}
+  \put(156,8){\makebox(0,0){5}}
+  \put(206,8){\makebox(0,0){10}}
+  \put(256,8){\makebox(0,0){15}}
+  \put(306,8){\makebox(0,0){20}}
+  \put(206,0){\makebox(0,0){Broj zahtjeva}}
+\end{picture}}
+\caption{Raspodjela odluka po scenariju. TB označava Token Bucket, a LB Leaky Bucket s redom. Zbir zahtjeva primljenih odmah i onih primljenih s čekanjem isti je za oba algoritma u svakom scenariju.}
+\label{fig:kategorije}
+\end{figure}
+
+U oporavku se peti dolazak u $0\ms$ odbija. Pri $249\ms$ nedostaje još jedna milisekunda do naredne jedinice ili slobodnog mjesta i obje implementacije prijavljuju \texttt{Retry-After: 1}. Polje je izraženo u cijelim sekundama, pa je 1 s zaokružena vrijednost koju klijent dobije i kada je stvarni preostali interval samo 1 ms. U $250\ms$ Token Bucket odmah prihvata jedan zahtjev. Leaky Bucket prihvata isti ulaz i planira ga za $1000\ms$, uz čekanje od $750\ms$. U $1250\ms$ oba algoritma mogu odmah pustiti zahtjev i prijaviti još tri slobodne jedinice.
+
+U testu izolacije A potroši četiri jedinice, peti zahtjev bude odbijen, a B u istom trenutku i dalje ima pravo na oba svoja zahtjeva. Kod algoritma Leaky Bucket prvi zahtjev klijenta B prolazi odmah, a drugi čeka $250\ms$. Klijenti A i B imaju odvojene kvote. Na zajedničkom raspoređivaču i kontroleru i dalje se dijele procesorsko vrijeme i veze, pa odvojene kvote same ne mogu spriječiti da opterećenje jednog klijenta uspori obradu zahtjeva drugog.
+
+U testu algoritma Token Bucket, 16 niti šalje po 100 zahtjeva za isti ključ pri fiksnom satu i kapacitetu 10. Tačno 10 zahtjeva je prihvaćeno, a preostalih 1590 je odbijeno. Jedinični test algoritma Leaky Bucket pokretanjem testnog raspoređivača provjerava da se u svakom planiranom intervalu propušta po jedan zahtjev. Testovi filtera potvrđuju odvojene kvote po klijentu i odgovor 429 s odgovarajućim zaglavljima kad se kvota potroši. Prošle su i provjere konfiguracije, odabira ključa i CORS-a.
+
+\section{Diskusija, ograničenja i moguća proširenja}
+
+Kontrolisani dolasci odgovaraju na pitanje hoće li zahtjev biti primljen i koliko mu je čekanje planirano. Za mjerenje ukupnog vremena HTTP odgovora bio bi potreban eksperiment sa stvarnim klijentom i serverom. U testu sa 1600 pokušaja sat je namjerno zaustavljen da provjerimo može li više niti zajedno prekoračiti kapacitet. Za mjerenje propusnosti ponovili bismo eksperiment s više različitih ključeva i sa stvarnim satom. Posebno bi vrijedilo porediti slučaj u kojem sve niti koriste isti ključ sa slučajem u kojem svaka nit koristi svoj ključ. Tako bismo vidjeli koliko nadmetanje za istu atomsku vrijednost utiče na brzinu i na najsporije zahtjeve.
+
+Ako kontroler može podnijeti kratak nalet, Token Bucket omogućava da zahtjevi s kreditom odmah krenu u obradu. Leaky Bucket razvuče isti nalet kroz više termina, ali zadrži otvorene zahtjeve koji još čekaju. Posebne kvote za klijente pomažu da jedan klijent ne potroši kvotu drugog. Ipak, mnogo klijenata može poslati dozvoljene nalete istovremeno. U tom slučaju globalna granica broja otvorenih zahtjeva štitila bi resurse koje dijele svi klijenti.
+
+Mapa zadržava zapise klijenata do gašenja instance. Jedno proširenje je uklanjanje dovoljno neaktivnih klijenata, po vremenu zadnjeg pristupa ili pomoću LRU politike. Uklanjanje mora poštovati stanje algoritma. U algoritmu Token Bucket novi zapis počinje s punim kreditom, pa prerano brisanje može povećati raspoloživi kredit. U algoritmu Leaky Bucket brisanje aktivnog zapisa može poništiti rezervacije i pustiti nove zahtjeve prije planiranog termina. Također treba uskladiti brisanje s konkurentnim pozivima koji još imaju referencu na stari zapis.
+
+Ako je broj ključeva prevelik za tačno stanje, rad Sanchez-Maciana i saradnika~\cite{sanchez2024} opisuje Count-Min Sketch kao sažetak za procjenu frekvencija uz memoriju kontrolisanu dimenzijama tabele. Pri nenegativnim ažuriranjima preklapanje ključeva može precijeniti broj zahtjeva. Direktna primjena na kvotu zato može odbijati i ispravne zahtjeve. Sketch bi mogao pomoći u prepoznavanju aktivnih ključeva kojima se dodjeljuje tačno stanje, uz posebnu strategiju starenja. Frekvencijski sažetak sam ne pamti raspored odgođenih HTTP poziva.
+
+Ako broj zakazanih zahtjeva naraste, mogli bismo ispitati raspoređivač koji grupiše slične termine, kao što je vremenski točak (\emph{timing wheel}). Poređenje bi trebalo pokazati koliko takvo grupisanje ubrzava obradu tajmera i koliko zahtjevi kasne u odnosu na svoj termin. Korisno je provjeriti i šta se dešava pri prekidu veze. Sadašnja implementacija pritom zadrži rezervaciju do isteka intervala, čak i kad klijent više ne čeka odgovor.
+
+Globalni limit može se ostvariti zajedničkim autoritativnim brojačem ili usklađivanjem lokalnih kvota. Prvi pristup uvodi udaljeni pristup u put odluke, a drugi rizikuje odstupanje zbog nepotpune ili zastarjele procjene. CMDRL daje polazište za analizu ovih kompromisa u distribuiranom sistemu~\cite{chen2024}. U postojećem projektu vrijeme iz \texttt{nanoTime()} služi unutar jednog JVM procesa. Distribuirana verzija zahtijevala bi zajednički dogovor o izvoru vremena i obradi parcijalnog kvara.
+
+\section{Zaključak}
+
+Na istim dolascima oba algoritma odaberu iste zahtjeve za prijem. Razlika se vidi poslije te odluke. Token Bucket propušta nalet dok ima kredita, a Leaky Bucket raspoređuje iste zahtjeve tako da do kontrolera dolaze u različitim terminima. U oba slučaja jedna atomska vremenska oznaka dovoljna je za odluku o kvoti po klijentu. Za odgođeno puštanje Leaky Bucket dodatno čuva zakazane poslove i kontekst zahtjeva.
+
+U kontrolisanim testovima klijenti su zadržali odvojene kvote i mogli ponovo slati čim im se oslobodi jedinica. Paralelni test je potvrdio da više niti pri fiksnom satu ne može potrošiti više od zajedničkog kapaciteta.
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{literatura}
+\end{document}
