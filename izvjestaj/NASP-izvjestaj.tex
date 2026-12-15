@@ -1,7 +1,7 @@
 \documentclass[acmsmall,screen,nonacm]{acmart}
 % Overleaf: odaberite XeLaTeX i postavite ovaj fajl kao glavni dokument.
 \usepackage[bosnian]{babel}
-\usepackage{amsmath,amssymb}
+\usepackage{amsmath}
 \usepackage{graphicx}
 \usepackage{xcolor}
 \usepackage{booktabs}
@@ -97,7 +97,6 @@ Guo i dr. (2025)~\cite{guo2025} & Pretvaranje tokena u vrijeme u FPGA-u & Vremen
 Castaneda i Rodriguez~\cite{castaneda2023} & Provjera linearizabilnosti & Argument o konkurentnom upisu jedne rezervacije. \\
 Chen i dr. (2024)~\cite{chen2024} & Usklađivanje lokalnih limita & Pokazuje problem globalne kvote kroz instance. \\
 Xing i dr. (2025)~\cite{xing2025} & Promjenjiva cijena poziva po API-ju & Poređenje s fiksnom cijenom po zahtjevu. \\
-Sanchez-Macian i dr. (2024)~\cite{sanchez2024} & Približno brojanje pomoću Count-Min Sketch strukture & Moguće proširenje za praćenje velikog broja klijenata. \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -354,8 +353,6 @@ Kontrolisani dolasci odgovaraju na pitanje hoće li zahtjev biti primljen i koli
 Ako kontroler može podnijeti kratak nalet, Token Bucket omogućava da zahtjevi s kreditom odmah krenu u obradu. Leaky Bucket razvuče isti nalet kroz više termina, ali zadrži otvorene zahtjeve koji još čekaju. Posebne kvote za klijente pomažu da jedan klijent ne potroši kvotu drugog. Ipak, mnogo klijenata može poslati dozvoljene nalete istovremeno. U tom slučaju globalna granica broja otvorenih zahtjeva štitila bi resurse koje dijele svi klijenti.
 
 Mapa zadržava zapise klijenata do gašenja instance. Jedno proširenje je uklanjanje dovoljno neaktivnih klijenata, po vremenu zadnjeg pristupa ili pomoću LRU politike. Uklanjanje mora poštovati stanje algoritma. U algoritmu Token Bucket novi zapis počinje s punim kreditom, pa prerano brisanje može povećati raspoloživi kredit. U algoritmu Leaky Bucket brisanje aktivnog zapisa može poništiti rezervacije i pustiti nove zahtjeve prije planiranog termina. Također treba uskladiti brisanje s konkurentnim pozivima koji još imaju referencu na stari zapis.
-
-Ako je broj ključeva prevelik za tačno stanje, rad Sanchez-Maciana i saradnika~\cite{sanchez2024} opisuje Count-Min Sketch kao sažetak za procjenu frekvencija uz memoriju kontrolisanu dimenzijama tabele. Pri nenegativnim ažuriranjima preklapanje ključeva može precijeniti broj zahtjeva. Direktna primjena na kvotu zato može odbijati i ispravne zahtjeve. Sketch bi mogao pomoći u prepoznavanju aktivnih ključeva kojima se dodjeljuje tačno stanje, uz posebnu strategiju starenja. Frekvencijski sažetak sam ne pamti raspored odgođenih HTTP poziva.
 
 Ako broj zakazanih zahtjeva naraste, mogli bismo ispitati raspoređivač koji grupiše slične termine, kao što je vremenski točak (\emph{timing wheel}). Poređenje bi trebalo pokazati koliko takvo grupisanje ubrzava obradu tajmera i koliko zahtjevi kasne u odnosu na svoj termin. Korisno je provjeriti i šta se dešava pri prekidu veze. Sadašnja implementacija pritom zadrži rezervaciju do isteka intervala, čak i kad klijent više ne čeka odgovor.
 
