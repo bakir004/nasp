@@ -83,24 +83,6 @@ Chen i saradnici~\cite{chen2024} u radu CMDRL proučavaju kako uskladiti lokalne
 
 U sistemu Rajomon, koji opisuju Xing i saradnici~\cite{xing2025}, cijena poziva zavisi od opterećenja API-ja i može se prenositi kroz lanac mikroservisa. Kod nas svaki zahtjev košta jednu jedinicu. To odgovara demoservisu s jednom operacijom i olakšava provjeru rezultata. Ako bi isti filter štitio i brzo čitanje i dugotrajan izvoz podataka, dodjeljivanje različitih cijena tim operacijama bilo bi smisleno proširenje.
 
-\begin{table}[!htbp]
-\caption{Veza literature s konkretnim odlukama u projektu}
-\label{tab:radovi}
-\begin{tabularx}{\linewidth}{@{}lYY@{}}
-\toprule
-Izvor & Doprinos & Primjena ili razlika u projektu \\
-\midrule
-Buchholz i dr. (2025)~\cite{buchholz2025} & Granice ulaznog saobraćaja u modelu Leaky Bucket & Kapacitet naleta i održiva stopa se analiziraju odvojeno. \\
-Hasenoot i dr. (2023)~\cite{hasenoot2023} & Oblikovanje i performanse distribuiranih aplikacija & Pored broja prijema posmatra se planirano čekanje. \\
-Tahir i dr. (2024)~\cite{tahir2024} & Provjera stope pomoću zamišljenog reda & Poređenje s redom koji zadržava HTTP zahtjeve. \\
-Guo i dr. (2025)~\cite{guo2025} & Pretvaranje tokena u vrijeme u FPGA-u & Vremenska reprezentacija u projektu olakšava atomski upis. \\
-Castaneda i Rodriguez~\cite{castaneda2023} & Provjera linearizabilnosti & Argument o konkurentnom upisu jedne rezervacije. \\
-Chen i dr. (2024)~\cite{chen2024} & Usklađivanje lokalnih limita & Pokazuje problem globalne kvote kroz instance. \\
-Xing i dr. (2025)~\cite{xing2025} & Promjenjiva cijena poziva po API-ju & Poređenje s fiksnom cijenom po zahtjevu. \\
-\bottomrule
-\end{tabularx}
-\end{table}
-
 \section{Teoretska obrada}
 
 Neka je $C$ pozitivan cjelobrojni kapacitet, a $W$ pozitivan broj sekundi iz konfiguracije. Svaki pokušaj prijema pripada jednom klijentu i košta jednu jedinicu ako se prihvati. Koristimo monotono vrijeme $t$, u nanosekundama. Interval je
