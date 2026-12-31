@@ -8,6 +8,9 @@
 \usepackage{tabularx}
 \usepackage{listings}
 \usepackage{xurl}
+\usepackage{pgfplots}
+\usetikzlibrary{babel}
+\usepgfplotslibrary{groupplots}
 
 \settopmatter{printacmref=false,printfolios=true}
 \setlength{\emergencystretch}{1.75em}
@@ -26,6 +29,22 @@
 \definecolor{rejectink}{HTML}{A13D31}
 \definecolor{gridink}{HTML}{D6DEE5}
 \definecolor{paperink}{HTML}{F5F7FA}
+\definecolor{tokenplot}{HTML}{2A78D6}
+\definecolor{leakyplot}{HTML}{159A6C}
+\definecolor{trafficgray}{HTML}{5F6B76}
+\definecolor{trafficviolet}{HTML}{6A4CE2}
+% Zajednički izgled grafova. Podaci se čitaju iz foldera podaci/.
+\pgfplotsset{compat=1.17,
+  table/col sep=comma,
+  izvjestaj/.style={
+    font=\footnotesize, axis lines=left, axis line style={gridink!70!black, -},
+    tick style={draw=none}, ymajorgrids, major grid style={gridink, line width=0.4pt},
+    tick label style={font=\scriptsize, /pgf/number format/.cd, use comma, 1000 sep={}},
+    title style={font=\footnotesize\bfseries, at={(0,1)}, anchor=south west, inner sep=2pt, xshift=0pt},
+    legend style={draw=none, fill=none, font=\scriptsize, at={(0.5,1.03)}, anchor=south,
+      /tikz/every even column/.append style={column sep=8pt}},
+    legend cell align=left, scaled ticks=false, filter discard warning=false},
+  prag/.style={black!65, dashed, line width=0.8pt, mark=none, font=\scriptsize}}
 \lstset{basicstyle=\ttfamily\small,columns=fullflexible,keepspaces=true,
   showstringspaces=false,breaklines=true,frame=tb,rulecolor=\color{gridink},
   backgroundcolor=\color{paperink},aboveskip=8pt,belowskip=8pt}
@@ -54,7 +73,7 @@
 \renewcommand{\shortauthors}{Velić, Šemić i Činjarević}
 
 \begin{abstract}
-U projektu smo napravili filter koji ograničava stopu HTTP zahtjeva po klijentu u aplikaciji Spring Boot. Uporedili smo Token Bucket, koji propušta zahtjev čim ima dovoljno kredita, i Leaky Bucket s redom, koji prihvaćenim zahtjevima dodjeljuje termine. Oba algoritma pamte jednu atomsku vremensku oznaku po klijentu. Iz njihovih pravila pokazujemo zašto na istom uređenom nizu dolazaka prihvataju iste zahtjeve i zašto ih propuštaju u različitim trenucima. U naletu od šest zahtjeva, pri kapacitetu četiri, oba prihvataju četiri. Token Bucket ih propušta odmah, a Leaky Bucket im dodjeljuje termine od 0 do 750 ms.
+U projektu smo napravili filter koji ograničava stopu HTTP zahtjeva po klijentu u aplikaciji Spring Boot. Uporedili smo Token Bucket, koji propušta zahtjev čim ima dovoljno kredita, i Leaky Bucket s redom, koji prihvaćenim zahtjevima dodjeljuje termine. Oba algoritma pamte jednu atomsku vremensku oznaku po klijentu. Iz njihovih pravila pokazujemo zašto na istom uređenom nizu dolazaka prihvataju iste zahtjeve i zašto ih propuštaju u različitim trenucima. U naletu od šest zahtjeva, pri kapacitetu četiri, oba prihvataju četiri. Token Bucket ih propušta odmah, a Leaky Bucket im dodjeljuje termine od 0 do 750 ms. U simulacijama s oko 2,1 miliona dolazaka odluke oba algoritma bile su iste.
 \end{abstract}
 \keywords{ograničavanje stope HTTP zahtjeva, Token Bucket, Leaky Bucket, GCRA, konkurentnost, oblikovanje saobraćaja}
 \maketitle
@@ -63,7 +82,7 @@ U projektu smo napravili filter koji ograničava stopu HTTP zahtjeva po klijentu
 
 Kada klijent pošalje nekoliko HTTP zahtjeva odjednom, servis ih može pustiti sve do kontrolera, rasporediti ih u vremenu ili odbiti dio naleta. U ovom projektu tu odluku donosi filter za putanje \texttt{/api/*}. Filter vodi posebnu kvotu za svakog klijenta i vraća HTTP 429 kada nema mjesta za novi zahtjev.
 
-Ispitujemo prihvataju li Token Bucket i Leaky Bucket iste zahtjeve pri istom rasporedu dolazaka i koliko se razlikuju vremena puštanja. Prvo izvodimo uslove prijema, zatim opisujemo upis u zajedničko stanje pri radu više niti. Pravila provjeravamo u pet kontrolisanih scenarija, a rezultate upoređujemo s ponašanjem HTTP filtera.
+Ispitujemo prihvataju li Token Bucket i Leaky Bucket iste zahtjeve pri istom rasporedu dolazaka i koliko se razlikuju vremena puštanja. Prvo izvodimo uslove prijema, zatim opisujemo upis u zajedničko stanje pri radu više niti. Pravila provjeravamo u pet kontrolisanih scenarija, a rezultate upoređujemo s ponašanjem HTTP filtera. Zatim simulacijama s više klijenata i dužim nizovima dolazaka pratimo opterećenje kontrolera, udio primljenih zahtjeva i čekanje.
 
 Kvota važi unutar jedne instance aplikacije. Parametar $C$ određuje koliko zahtjeva može stati u jedan nalet, a $W$ je nominalno vrijeme pune dopune ili pražnjenja. Ako klijent potroši sve jedinice odmah, može dobiti novu i prije nego što prođe cijeli interval $W$. Zato u nekim intervalima dužine $W$ može proći više od $C$ zahtjeva.
 
@@ -245,12 +264,15 @@ Za prikaz koristimo broj odluka po kategoriji i najveće planirano čekanje. U p
 
 Pokrenuli smo i testove projekta za obnovu kvote, paralelne pozive i ponašanje HTTP filtera. Testovi algoritma Leaky Bucket koriste ručno postavljen sat i raspoređivač kako bi provjerili tačne termine puštanja. Testovi filtera kroz MockMvc provjeravaju status i zaglavlja odgovora, uključujući odgovor 429 kada klijent iscrpi kvotu.
 
-Iz korijena repozitorija, s instaliranim Maven-om i JDK-om, kontrolisani tragovi mogu se ponoviti naredbama ispod. Java pomoćni program i originalni \texttt{rezultati.csv} nalaze se uz izvještaj. Prva naredba kompajlira aplikaciju, druga pomoćni program, a treća ispisuje odluke. Za Windows je separator u \texttt{-cp} tačka-zarez. Na Linuxu i macOS-u separator je dvotačka.
+Drugi pomoćni program, \texttt{ReportSimulation.java}, priprema podatke za grafove. I on poziva klase iz aplikacije s ručno postavljenim satom i raspoređivačem koji samo bilježi čekanje. Simulacija prvo ponavlja scenarij preopterećenja i svakih $10\ms$ čita stanje algoritama. Zatim prati pet klijenata koji istovremeno šalju nalete, mijenja stopu dolazaka od jednog do 12 zahtjeva u sekundi i na kraju mijenja kapacitet. U posljednja dva slučaja jedan niz traje deset minuta simuliranog vremena. Slučajne dolaske modeliramo Poissonovim procesom, a rezultat je prosjek 20 nizova s fiksnim početnim vrijednostima generatora, pa se isti podaci mogu ponovo dobiti. Program za svaki dolazak poredi odluku i preostalu kvotu oba algoritma i prekida rad ako se razlikuju. Na svih 2\,125\,118 dolazaka bile su iste.
+
+Iz korijena repozitorija, s instaliranim Maven-om i JDK-om, kontrolisani tragovi mogu se ponoviti naredbama ispod. Oba pomoćna programa, originalni \texttt{rezultati.csv} i folder \texttt{podaci} s podacima za grafove nalaze se uz izvještaj. Prva naredba kompajlira aplikaciju, druga pomoćne programe, treća ispisuje odluke, a četvrta upisuje podatke za grafove. Za Windows je separator u \texttt{-cp} tačka-zarez. Na Linuxu i macOS-u separator je dvotačka.
 
 \begin{lstlisting}
 mvn -q -DskipTests compile
-javac --release 17 -cp target/classes -d target/report izvjestaj/ReportExperiment.java
+javac --release 17 -cp target/classes -d target/report izvjestaj/ReportExperiment.java izvjestaj/ReportSimulation.java
 java -cp "target/classes;target/report" ba.etf.nasp.ratelimit.ReportExperiment
+java -cp "target/classes;target/report" ba.etf.nasp.ratelimit.ReportSimulation
 mvn test
 \end{lstlisting}
 
@@ -322,9 +344,149 @@ Pri dolascima svakih $100\ms$ oba algoritma prime 11 od 20 zahtjeva, odnosno 55\
 \label{fig:kategorije}
 \end{figure}
 
+Slika~\ref{fig:tok} prati svaki od tih 20 zahtjeva posebno. Plava oznaka je trenutak dolaska, u kojem Token Bucket odmah propušta primljeni zahtjev. Zelena linija pokazuje koliko isti zahtjev čeka u algoritmu Leaky Bucket. Linije se produžavaju dok se red puni, a od šestog zahtjeva čekanje primljenih ostaje između $700$ i $750\ms$. Zeleni kvadrati su međusobno razmaknuti tačno $250\ms$, bez obzira na to kada je zahtjev stigao.
+
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}
+\begin{axis}[izvjestaj, width=\linewidth, height=7.6cm,
+  xmin=-60, xmax=2600, ymin=0.2, ymax=20.8, y dir=reverse,
+  ytick={1,5,10,15,20}, xtick={0,500,1000,1500,2000,2500},
+  xlabel={Vrijeme (ms)}, ylabel={Redni broj zahtjeva}, legend columns=3]
+\addplot[only marks, mark=square*, mark size=2.6pt, leakyplot,
+  error bars/.cd, x dir=minus, x explicit, error mark=none, error bar style={line width=1.4pt, leakyplot!55}]
+  table[x=release_leaky_ms, y=request, x error=wait_ms] {podaci/zahtjevi.csv};
+\addlegendentry{Leaky Bucket: čekanje i puštanje}
+\addplot[only marks, mark=*, mark size=1.7pt, tokenplot]
+  table[x=release_token_ms, y=request] {podaci/zahtjevi.csv};
+\addlegendentry{Token Bucket: puštanje}
+\addplot[only marks, mark=x, mark size=2.8pt, line width=1.1pt, rejectink,
+  x filter/.expression={\thisrow{accepted}==0 ? x : nan}]
+  table[x=arrival_ms, y=request] {podaci/zahtjevi.csv};
+\addlegendentry{Odbijeno u oba}
+\end{axis}
+\end{tikzpicture}
+\caption{Vremenski tok svih 20 zahtjeva u scenariju preopterećenja, uz $C=4$ i $T=250\ms$. Token Bucket primljeni zahtjev pušta u trenutku dolaska.}
+\label{fig:tok}
+\end{figure}
+
+Razlog svakog odbijanja vidi se na slici~\ref{fig:stanje}. Prikazane su vrijednosti izračunate iz oznaka \texttt{emptyAt} i \texttt{drainedAt}, pročitanih iz objekata algoritama tokom simulacije. Svaki prijem smanji kredit za jednu jedinicu i za isto toliko poveća zauzetost reda. Između dolazaka kredit raste, a red se prazni istom brzinom. Zahtjev se odbija kad je kredit ispod jedne jedinice, odnosno kad je zauzeto više od $C-1=3$ mjesta. Zbir dvije vrijednosti je cijelo vrijeme četiri, što je grafički prikaz ekvivalencije iz izraza~\eqref{eq:equiv}.
+
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}
+\begin{groupplot}[izvjestaj, width=\linewidth, height=4.1cm,
+  group style={group size=1 by 2, vertical sep=0.75cm, x descriptions at=edge bottom},
+  xmin=0, xmax=2800, ymin=0, ymax=4.3, ytick={0,1,2,3,4}, xtick={0,500,1000,1500,2000,2500},
+  xlabel={Vrijeme (ms)}]
+\nextgroupplot[ylabel={Kredit}, title={Token Bucket}]
+\addplot[draw=none, fill=tokenplot, fill opacity=0.12] table[x=time_ms, y=credit] {podaci/stanje.csv} \closedcycle;
+\addplot[tokenplot, line width=1pt] table[x=time_ms, y=credit] {podaci/stanje.csv};
+\addplot[prag] coordinates {(0,1) (2800,1)} node[pos=1, above left, inner sep=2pt] {potreban kredit: 1};
+\addplot[only marks, mark=x, mark size=2.6pt, line width=1.1pt, rejectink]
+  table[x=arrival_ms, y=credit] {podaci/zahtjevi.csv};
+\nextgroupplot[ylabel={Zauzeta mjesta}, title={Leaky Bucket}]
+\addplot[draw=none, fill=leakyplot, fill opacity=0.12] table[x=time_ms, y=backlog] {podaci/stanje.csv} \closedcycle;
+\addplot[leakyplot, line width=1pt] table[x=time_ms, y=backlog] {podaci/stanje.csv};
+\addplot[prag] coordinates {(0,3) (2800,3)} node[pos=1, below left, inner sep=2pt] {granica prijema: 3};
+\addplot[only marks, mark=x, mark size=2.6pt, line width=1.1pt, rejectink]
+  table[x=arrival_ms, y=backlog] {podaci/zahtjevi.csv};
+\end{groupplot}
+\end{tikzpicture}
+\caption{Stanje jednog klijenta tokom preopterećenja. Crveni znak $\times$ označava odbijeni zahtjev i stanje koje je zatekao.}
+\label{fig:stanje}
+\end{figure}
+
+Na slici~\ref{fig:kumulativno} isti trag je prikazan zbirno. Razmak između sive i plave linije su odbijeni zahtjevi. Razmak između plave i zelene su primljeni zahtjevi koji još čekaju. Taj razmak ne prelazi tri zahtjeva jer jedno od četiri mjesta zauzima posljednji pušteni zahtjev, sve do kraja svog intervala. Poslije posljednjeg dolaska zelena linija sustiže plavu u $2500\ms$.
+
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}
+\begin{axis}[izvjestaj, width=\linewidth, height=5.4cm,
+  xmin=0, xmax=2800, ymin=0, ymax=21, ytick={0,5,10,15,20}, xtick={0,500,1000,1500,2000,2500},
+  xlabel={Vrijeme (ms)}, ylabel={Ukupno zahtjeva}, legend columns=3]
+\addplot[const plot, trafficgray, line width=1pt] table[x=time_ms, y=arrived] {podaci/kumulativno.csv};
+\addlegendentry{Pristiglo}
+\addplot[const plot, tokenplot, line width=1.2pt] table[x=time_ms, y=token] {podaci/kumulativno.csv};
+\addlegendentry{Pustio Token Bucket}
+\addplot[const plot, leakyplot, line width=1.2pt] table[x=time_ms, y=leaky] {podaci/kumulativno.csv};
+\addlegendentry{Pustio Leaky Bucket}
+\end{axis}
+\end{tikzpicture}
+\caption{Ukupan broj pristiglih i puštenih zahtjeva u scenariju preopterećenja.}
+\label{fig:kumulativno}
+\end{figure}
+
 U oporavku se peti dolazak u $0\ms$ odbija. Pri $249\ms$ nedostaje još jedna milisekunda do naredne jedinice ili slobodnog mjesta i obje implementacije prijavljuju \texttt{Retry-After: 1}. Polje je izraženo u cijelim sekundama, pa je 1 s zaokružena vrijednost koju klijent dobije i kada je stvarni preostali interval samo 1 ms. U $250\ms$ Token Bucket odmah prihvata jedan zahtjev. Leaky Bucket prihvata isti ulaz i planira ga za $1000\ms$, uz čekanje od $750\ms$. U $1250\ms$ oba algoritma mogu odmah pustiti zahtjev i prijaviti još tri slobodne jedinice.
 
 U testu izolacije A potroši četiri jedinice, peti zahtjev bude odbijen, a B u istom trenutku i dalje ima pravo na oba svoja zahtjeva. Kod algoritma Leaky Bucket prvi zahtjev klijenta B prolazi odmah, a drugi čeka $250\ms$. Klijenti A i B imaju odvojene kvote. Na zajedničkom raspoređivaču i kontroleru i dalje se dijele procesorsko vrijeme i veze, pa odvojene kvote same ne mogu spriječiti da opterećenje jednog klijenta uspori obradu zahtjeva drugog.
+
+Razlika za kontroler postaje vidljivija kad više klijenata šalje nalete u isto vrijeme. U simulaciji na slici~\ref{fig:kontroler} pet klijenata u $0$, $2$ i $4\,\mathrm{s}$ šalje po šest zahtjeva. Od 30 zahtjeva u svakom naletu oba algoritma prime 20. Token Bucket svih 20 predaje kontroleru odmah. Leaky Bucket ih raspoređuje na četiri termina s po pet zahtjeva, pa je najveće opterećenje u intervalu od $250\ms$ četiri puta manje. Pet zahtjeva i dalje izlazi u istom trenutku, po jedan za svakog klijenta, jer se termini računaju odvojeno.
+
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}
+\begin{groupplot}[izvjestaj, width=\linewidth, height=3.7cm,
+  group style={group size=1 by 2, vertical sep=0.75cm, x descriptions at=edge bottom},
+  ybar, /pgf/bar width=7pt, xmin=-200, xmax=5950, ymin=0, ymax=23, ytick={0,5,10,15,20},
+  xtick={0,1000,2000,3000,4000,5000}, xlabel={Početak intervala od $250\ms$ (ms)}, ylabel={Zahtjevi}]
+\nextgroupplot[title={Token Bucket}]
+\addplot[draw=none, fill=tokenplot] table[x=time_ms, y=token] {podaci/kontroler.csv};
+\nextgroupplot[title={Leaky Bucket}]
+\addplot[draw=none, fill=leakyplot] table[x=time_ms, y=leaky] {podaci/kontroler.csv};
+\end{groupplot}
+\end{tikzpicture}
+\caption{Broj zahtjeva predatih kontroleru po intervalu od $250\ms$. Pet klijenata šalje po šest zahtjeva u $0$, $2$ i $4\,\mathrm{s}$.}
+\label{fig:kontroler}
+\end{figure}
+
+Kratki tragovi zavise od početnog kredita, pa smo ponašanje pri dužem radu ispitali na nizovima od deset minuta (slika~\ref{fig:opterecenje}). Kod ravnomjernih dolazaka svi zahtjevi prolaze do stope od četiri u sekundi. Iznad nje se prima približno $4/\lambda$ zahtjeva, gdje je $\lambda$ stopa dolazaka. Pri deset zahtjeva u sekundi to je 40\%, dok je u kratkom tragu s istim razmakom od $100\ms$ primljeno 55\% zahtjeva zbog početnog kredita. Kod slučajnih dolazaka granica nije tako oštra. Već pri prosječno četiri zahtjeva u sekundi odbija se oko 13\%, jer se zahtjevi povremeno zgusnu. Procenti važe za oba algoritma.
+
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}
+\begin{groupplot}[izvjestaj, width=0.5\linewidth, height=5.4cm,
+  group style={group size=2 by 1, horizontal sep=1.45cm},
+  xmin=0.5, xmax=12.5, xtick={2,4,6,8,10,12}, xlabel={Dolasci u sekundi}]
+\nextgroupplot[ymin=0, ymax=108, ytick={0,25,50,75,100}, ylabel={Primljeno (\%)},
+  title={Oba algoritma}, legend to name=legdolasci, legend columns=2]
+\addplot[trafficgray, line width=1pt, mark=*, mark size=1.3pt] table[x=rate, y=regular_pct] {podaci/opterecenje.csv};
+\addlegendentry{Ravnomjerni dolasci}
+\addplot[trafficviolet, line width=1pt, mark=square*, mark size=1.3pt] table[x=rate, y=poisson_pct] {podaci/opterecenje.csv};
+\addlegendentry{Slučajni dolasci}
+\addplot[prag, forget plot] coordinates {(4,0) (4,108)} node[pos=0.1, right, inner sep=3pt] {održiva stopa: 4/s};
+\nextgroupplot[ymin=0, ymax=810, ytick={0,250,500,750}, ylabel={Prosječno čekanje (ms)}, title={Leaky Bucket}]
+\addplot[trafficgray, line width=1pt, mark=*, mark size=1.3pt] table[x=rate, y=regular_wait_ms] {podaci/opterecenje.csv};
+\addplot[trafficviolet, line width=1pt, mark=square*, mark size=1.3pt] table[x=rate, y=poisson_wait_ms] {podaci/opterecenje.csv};
+\addplot[prag, forget plot] coordinates {(4,0) (4,810)};
+\end{groupplot}
+\end{tikzpicture}
+
+\pgfplotslegendfromname{legdolasci}
+\caption{Udio primljenih zahtjeva i prosječno planirano čekanje primljenih zahtjeva u zavisnosti od stope dolazaka, uz $C=4$ i $W=1\,\mathrm{s}$.}
+\label{fig:opterecenje}
+\end{figure}
+
+Desni dio slike pokazuje cijenu reda. Pri ravnomjernim dolascima do održive stope čekanja nema. Čim se stopa pređe, red ostaje skoro pun i prosječno čekanje skoči na oko $650\ms$ ili više. Kod slučajnih dolazaka čekanje raste postepeno i postoji i ispod održive stope. Pri dva zahtjeva u sekundi iznosi oko $116\ms$, a pri četiri oko $337\ms$. U algoritmu Token Bucket planirano čekanje je u svim ovim slučajevima nula.
+
+Na kraju smo mijenjali kapacitet uz istu održivu stopu od četiri zahtjeva u sekundi. Dolasci su slučajni, s prosjekom od 3,2 u sekundi, odnosno 80\% te stope. Slika~\ref{fig:kapacitet} pokazuje da povećanje kapaciteta s četiri na osam smanji udio odbijenih s 5,9\% na 1,0\%. Prosječno čekanje u algoritmu Leaky Bucket pritom poraste s $243$ na $420\ms$. Dalje povećanje donosi sve manju korist, a najduže moguće čekanje $(C-1)T$ nastavlja rasti i za $C=24$ iznosi $5{,}75\,\mathrm{s}$. Kod algoritma Token Bucket veći kapacitet ne uvodi čekanje, ali dozvoljava veći nalet prema kontroleru.
+
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}
+\begin{groupplot}[izvjestaj, width=0.5\linewidth, height=4.8cm,
+  group style={group size=2 by 1, horizontal sep=1.45cm},
+  ybar, /pgf/bar width=11pt, xmin=1.5, xmax=26.5, xtick={4,8,12,16,20,24}, xlabel={Kapacitet $C$}]
+\nextgroupplot[ymin=0, ymax=7, ytick={0,2,4,6}, ylabel={Odbijeno (\%)}, title={Oba algoritma}]
+\addplot[draw=none, fill=rejectink, nodes near coords,
+  every node near coord/.append style={font=\scriptsize, black!75, /pgf/number format/.cd, fixed, precision=2, use comma}] table[x=capacity, y=rejected_pct] {podaci/kapacitet.csv};
+\nextgroupplot[ymin=0, ymax=600, ytick={0,200,400,600}, ylabel={Prosječno čekanje (ms)}, title={Leaky Bucket}]
+\addplot[draw=none, fill=leakyplot] table[x=capacity, y=mean_wait_ms] {podaci/kapacitet.csv};
+\end{groupplot}
+\end{tikzpicture}
+\caption{Uticaj kapaciteta pri slučajnim dolascima od 3,2 zahtjeva u sekundi i održivoj stopi od četiri zahtjeva u sekundi.}
+\label{fig:kapacitet}
+\end{figure}
 
 U testu algoritma Token Bucket, 16 niti šalje po 100 zahtjeva za isti ključ pri fiksnom satu i kapacitetu 10. Tačno 10 zahtjeva je prihvaćeno, a preostalih 1590 je odbijeno. Jedinični test algoritma Leaky Bucket pokretanjem testnog raspoređivača provjerava da se u svakom planiranom intervalu propušta po jedan zahtjev. Testovi filtera potvrđuju odvojene kvote po klijentu i odgovor 429 s odgovarajućim zaglavljima kad se kvota potroši. Prošle su i provjere konfiguracije, odabira ključa i CORS-a.
 
@@ -343,6 +505,8 @@ Globalni limit može se ostvariti zajedničkim autoritativnim brojačem ili uskl
 \section{Zaključak}
 
 Na istim dolascima oba algoritma odaberu iste zahtjeve za prijem. Razlika se vidi poslije te odluke. Token Bucket propušta nalet dok ima kredita, a Leaky Bucket raspoređuje iste zahtjeve tako da do kontrolera dolaze u različitim terminima. U oba slučaja jedna atomska vremenska oznaka dovoljna je za odluku o kvoti po klijentu. Za odgođeno puštanje Leaky Bucket dodatno čuva zakazane poslove i kontekst zahtjeva.
+
+Simulacije pokazuju koliko ta razlika vrijedi pri većem opterećenju. Kad pet klijenata istovremeno pošalje nalet, Leaky Bucket četiri puta smanji najveći broj zahtjeva koji u intervalu od $250\ms$ stignu do kontrolera. Cijena je čekanje, koje pri slučajnim dolascima postoji i ispod održive stope. Veći kapacitet smanjuje broj odbijenih zahtjeva, ali produžava to čekanje.
 
 U kontrolisanim testovima klijenti su zadržali odvojene kvote i mogli ponovo slati čim im se oslobodi jedinica. Paralelni test je potvrdio da više niti pri fiksnom satu ne može potrošiti više od zajedničkog kapaciteta.
 
